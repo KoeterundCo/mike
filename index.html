@@ -70,6 +70,8 @@ textarea{min-height:110px;resize:vertical}
 .gal figure{margin:0;background:var(--card);color:var(--ink);border-radius:16px;overflow:hidden}
 .gal img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:#ddd}
 .gal figcaption{padding:8px 10px;font-size:14px}
+.gal .row{display:flex;gap:8px;padding:0 10px 10px}.gal .row button{min-height:44px;font-size:15px;justify-content:center}
+.gal .row .no{background:#c62828;color:#fff}.gal .row .yes{background:#1a7f37;color:#fff}
 .msg{font-weight:800;min-height:1.4em}
 .prev{max-width:100%;border-radius:16px;display:block;margin-top:10px}
 footer{text-align:center;font-size:14px;opacity:.8;padding-top:22px}
@@ -213,10 +215,26 @@ footer button{display:inline;width:auto;min-height:44px;background:none;color:in
  </form>
 </div></div>
 
+<!-- Freigabe (nur für Mike) -->
+<div class="panel" id="p-freigabe"><div class="wrap">
+ <h2>Fotos freigeben</h2>
+ <div class="card">
+  <label for="akey">Freigabe-Code</label>
+  <input id="akey" autocomplete="off">
+  <p></p>
+  <button class="go" id="aload">Wartende Fotos zeigen</button>
+  <p class="msg" id="amsg" aria-live="polite"></p>
+ </div>
+ <div class="gal" id="agal"></div>
+</div></div>
+
 <script src="leaflet/leaflet.js"></script>
 <script>
 {
 // Adresse des Google-Skripts (Web-App-URL). Leer = Vorschau ohne Speichern.
+// Zugangsschlüssel von web3forms.com für Mails an Mike. Leer = keine Mails.
+const W3F = '';
+const SITE = 'https://koeterundco.github.io/mike/';
 const API = 'https://script.google.com/macros/s/AKfycbzPDKkk3ruC-GILWERGmAhWGvk6CLdJIRGX1JAjJJ9dONq2fLfp9ZQpD1Ke8HqHtXFQ/exec';
 
 const Q = [
@@ -276,7 +294,11 @@ async function post(data){
  if(!API){await new Promise(r=>setTimeout(r,500));return {ok:true,demo:true}}
  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(data)});return r.json()
 }
-const ERR={busy:'Gerade ist hier zu viel los. Versuch es später nochmal.',image:'Das Bild ist zu groß oder kein Foto.',fields:'Bitte Name und Kontakt ausfüllen.'};
+async function notify(subject,fields){
+ if(!W3F)return;
+ try{await fetch('https://api.web3forms.com/submit',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(Object.assign({access_key:W3F,subject,from_name:'Mikes Pulli'},fields))})}catch(e){}
+}
+const ERR={key:'Der Code stimmt nicht.',busy:'Gerade ist hier zu viel los. Versuch es später nochmal.',image:'Das Bild ist zu groß oder kein Foto.',fields:'Bitte Name und Kontakt ausfüllen.'};
 const fmt=t=>new Date(t).toLocaleDateString('de-DE',{day:'numeric',month:'long',year:'numeric'});
 
 // Sichtungen
@@ -321,7 +343,7 @@ $('#psend').onclick=async()=>{
  const out=$('#pmsg');if(!photo){out.textContent='Erst ein Foto auswählen.';return}
  out.textContent='Wird hochgeladen ...';$('#psend').disabled=true;
  try{const r=await post({action:'photo',image:photo,text:$('#ptext').value,by:$('#pby').value});
-  if(r.ok){out.textContent='Danke! Mike schaut es sich an. Sobald er es freigibt, taucht es hier auf.';photo=null;$('#pfile').value='';$('#ptext').value='';$('#pprev').hidden=true}else out.textContent=ERR[r.error]||'Hat nicht geklappt.'}
+  if(r.ok){notify('Neues Foto für dein Fototagebuch',{'Von':$('#pby').value||'unbekannt','Text':$('#ptext').value||'-','Freigeben':SITE+'#freigabe'});out.textContent='Danke! Mike schaut es sich an. Sobald er es freigibt, taucht es hier auf.';photo=null;$('#pfile').value='';$('#ptext').value='';$('#pprev').hidden=true}else out.textContent=ERR[r.error]||'Hat nicht geklappt.'}
  catch(e){out.textContent='Keine Verbindung. Versuch es gleich nochmal.'}
  $('#psend').disabled=false;
 };
@@ -350,13 +372,31 @@ $('#kform').onsubmit=async e=>{
  if(!$('#kname').value.trim()||!$('#kreach').value.trim()){out.textContent='Bitte Name und Kontakt ausfüllen.';return}
  out.textContent='Wird gesendet ...';
  try{const r=await post({action:'contact',answer:kans,name:$('#kname').value,reach:$('#kreach').value,message:$('#kmsg').value,website:$('#kweb').value});
-  if(r.ok){out.textContent='Ist raus! Mike meldet sich bei dir.';$('#kform').reset()}else out.textContent=ERR[r.error]||'Hat nicht geklappt.'}
+  if(r.ok){const re=$('#kreach').value;await notify('Kontaktanfrage über deinen Pulli: '+$('#kname').value,Object.assign({'Name':$('#kname').value,'Erreichbar unter':re,'Bin ich noch in deiner Nähe?':kans,'Nachricht':$('#kmsg').value||'-'},/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(re)?{replyto:re}:{}));out.textContent='Ist raus! Mike meldet sich bei dir.';$('#kform').reset()}else out.textContent=ERR[r.error]||'Hat nicht geklappt.'}
  catch(err){out.textContent='Keine Verbindung. Versuch es gleich nochmal.'}
 };
 
+// Freigabe für Mike
+async function loadPending(){
+ const k=$('#akey').value.trim(),out=$('#amsg'),g=$('#agal');if(!k){out.textContent='Bitte den Code eingeben.';return}
+ out.textContent='Lade ...';
+ try{const r=await (await fetch(API+'?action=pending&key='+encodeURIComponent(k))).json();
+  if(!r.ok){out.textContent=ERR[r.error]||'Hat nicht geklappt.';return}
+  store.set('mike_key',k);g.innerHTML='';out.textContent=r.list.length?r.list.length+' Foto(s) warten auf dich.':'Keine Fotos offen. Alles erledigt.';
+  r.list.forEach(p=>{const f=document.createElement('figure');const i=document.createElement('img');i.alt='';
+   i.src='https://lh3.googleusercontent.com/d/'+encodeURIComponent(p.file)+'=w800';i.onerror=()=>{i.onerror=null;i.src='https://drive.google.com/thumbnail?id='+encodeURIComponent(p.file)+'&sz=w800'};
+   const c=document.createElement('figcaption');c.textContent=(p.text?p.text+' · ':'')+fmt(p.t)+(p.by?' · '+p.by:'');
+   const row=document.createElement('div');row.className='row';
+   [['approve','Freigeben','yes'],['reject','Löschen','no']].forEach(([a,l,cl])=>{const b=document.createElement('button');b.textContent=l;b.className=cl;b.onclick=async()=>{b.disabled=true;try{const x=await post({action:a,id:p.id,key:k});if(x.ok)f.remove();else out.textContent=ERR[x.error]||'Hat nicht geklappt.'}catch(e){out.textContent='Keine Verbindung.'}b.disabled=false};row.append(b)});
+   f.append(i,c,row);g.append(f)});
+ }catch(e){out.textContent='Keine Verbindung. Versuch es gleich nochmal.'}
+}
+$('#aload').onclick=loadPending;
+if(location.hash==='#freigabe'){$('#p-freigabe').classList.add('on');$('#akey').value=store.get('mike_key')||'';if($('#akey').value)loadPending()}
+
 // Start: wer die Prüfung schon bestanden hat, landet direkt bei Mike
 const g=store.get('mike_g');
-if(g==='m'||g==='w'){home(g);route()}else if(location.hash)history.replaceState(null,'',location.pathname);
+if(location.hash==='#freigabe'){}else if(g==='m'||g==='w'){home(g);route()}else if(location.hash)history.replaceState(null,'',location.pathname);
 }
 </script>
 </body>
